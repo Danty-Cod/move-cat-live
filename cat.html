@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Cat Danty - OBS</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+  }
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    object-fit: contain;
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas" width="800" height="400"></canvas>
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', { alpha: true });
+
+let W = 800;
+let H = 400;
+let fps = 24;
+
+const assets = { frames: {}, keys: {}, mouths: {} };
+
+let state = {
+  anim: 'idle',
+  hold: false,
+  micOn: false,
+  mouth: 'closed',
+  pressed: []
+};
+
+let curAnim = 'idle';
+let frame = 0;
+let oneShot = null;
+let oneShotFrame = 0;
+let blinkIn = 90;
+let twitchIn = 240;
+let ws = null;
+let wsConnected = false;
+let ready = false;
+
+function loadImg(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+async function fetchJsonWithRetry(url) {
+  while (true) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (res.ok) return await res.json();
+    } catch (_) {}
+    await new Promise(r => setTimeout(r, 1000));
+  }
+}
+
+async function loadAllAssets() {
+  const manifest = await fetchJsonWithRetry('/api/assets');
+  W = manifest.width || 800;
+  H = manifest.height || 400;
+  fps = manifest.fps || 24;
+  canvas.width = W;
+  canvas.height = H;
+
+  blinkIn = fps * (2 + Math.floor(Math.random() * 5));
+  twitchIn = fps * (7 + Math.floor(Math.random() * 12));
+
+  const tasks = [];
+
+  for (const [name, list] of Object.entries(manifest.anims || {})) {
+    assets.frames[name] = new Array(list.length);
+    list.forEach((url, i) => {
+      tasks.push(loadImg('/' + url).then(img => { assets.frames[name][i] = img; }));
+    });
+  }
+
+  for (const [keyName, url] of Object.entries(manifest.keys || {})) {
+    tasks.push(loadImg('/' + url).then(img => { if (img) assets.keys[keyName] = img; }));
+  }
+
+  for (const [mouthName, url] of Object.entries(manifest.mouths || {})) {
+    tasks.push(loadImg('/' + url).then(img => { if (img) assets.mouths[mouthName] = img; }));
+  }
+
+  await Promise.all(tasks);
+}
+
+function applyState(next) {
+  if (!next || typeof next !== 'object') return;
+  const animName = next.anim && assets.frames[next.anim] ? next.anim : 'idle';
+  state = {
+    anim: animName,
+    hold: !!next.hold,
+    micOn: !!next.micOn,
+    mouth: next.mouth || 'closed',
+    pressed: Array.isArray(next.pressed) ? next.pressed : []
+  };
+  if (state.anim !== curAnim) {
+    curAnim = state.anim;
+    frame = 0;
+    if (curAnim !== 'idle') {
+      oneShot = null;
+      oneShotFrame = 0;
+    }
+  }
+  if (ready) render();
+}
+
+function connectWs() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  try {
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+  } catch (_) {
+    setTimeout(connectWs, 1500);
+    return;
+  }
+
+  ws.onopen = () => {
+    wsConnected = true;
+  };
+
+  ws.onmessage = (ev) => {
+    try {
+      applyState(JSON.parse(ev.data));
+    } catch (_) {}
+  };
+
+  ws.onclose = () => {
+    wsConnected = false;
+    setTimeout(connectWs, 1500);
+  };
+
+  ws.onerror = () => {
+    try { ws.close(); } catch (_) {}
+  };
+}
+
+async function pollFallback() {
+  if (!wsConnected) {
+    try {
+      const res = await fetch('/api/state', { cache: 'no-store' });
+      if (res.ok) applyState(await res.json());
+    } catch (_) {}
+  }
+}
+
+function render() {
+  const list = assets.frames[curAnim] || assets.frames.idle;
+  if (!list || list.length === 0) return;
+
+  ctx.clearRect(0, 0, W, H);
+
+  let bmp = null;
+  if (curAnim === 'idle' && oneShot && assets.frames[oneShot]) {
+    bmp = assets.frames[oneShot][oneShotFrame] || list[frame];
+  } else {
+    bmp = list[frame];
+  }
+  if (bmp) ctx.drawImage(bmp, 0, 0, W, H);
+
+  if (state.micOn) {
+    const mouthImg = assets.mouths[state.mouth];
+    if (mouthImg) ctx.drawImage(mouthImg, 0, 0, W, H);
+  }
+
+  for (let i = 0; i < state.pressed.length; i++) {
+    const keyImg = assets.keys[state.pressed[i]];
+    if (keyImg) ctx.drawImage(keyImg, 0, 0, W, H);
+  }
+}
+
+function tick() {
+  const list = assets.frames[curAnim] || assets.frames.idle;
+  if (!list || list.length === 0) return;
+
+  frame++;
+  if (state.hold) {
+    if (frame >= list.length) frame = list.length - 1;
+  } else {
+    if (frame >= list.length) frame = 0;
+  }
+
+  if (curAnim === 'idle') {
+    if (oneShot && assets.frames[oneShot]) {
+      oneShotFrame++;
+      if (oneShotFrame >= assets.frames[oneShot].length) {
+        oneShot = null;
+        oneShotFrame = 0;
+      }
+    } else {
+      if (blinkIn > 0) blinkIn--;
+      if (twitchIn > 0) twitchIn--;
+      if (twitchIn === 0 && assets.frames.ear_twitch) {
+        oneShot = 'ear_twitch';
+        oneShotFrame = 0;
+        twitchIn = fps * (7 + Math.floor(Math.random() * 12));
+      } else if (blinkIn === 0 && assets.frames.blink) {
+        oneShot = 'blink';
+        oneShotFrame = 0;
+        blinkIn = fps * (2 + Math.floor(Math.random() * 5));
+      }
+    }
+  }
+
+  render();
+}
+
+loadAllAssets().then(() => {
+  ready = true;
+  connectWs();
+  pollFallback();
+  setInterval(pollFallback, 2000);
+  render();
+  setInterval(tick, Math.max(10, Math.round(1000 / fps)));
+});
+</script>
+</body>
+</html>

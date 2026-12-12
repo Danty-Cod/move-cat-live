@@ -1,0 +1,28 @@
+# Executáveis e backups
+*.exe
+CatDanty_backup.exe
+CatDanty_original.exe
+
+# Arquivos temporários
+*.tmp
+*.log
+*.bak
+
+# Configuração local do usuário (pode conter caminhos específicos)
+# Descomente se quiser ignorar config
+# config.txt
+
+# Cache Windows
+Thumbs.db
+desktop.ini
+
+# Visual Studio
+*.suo
+*.user
+.vs/
+bin/
+obj/
+
+# Outros
+*.pdb
+*.cache

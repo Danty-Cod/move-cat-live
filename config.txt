@@ -1,0 +1,14 @@
+pasta=assets
+fps=24
+escala=1
+sempre_no_topo=true
+travado=false
+janela_visivel=true
+servidor_obs=true
+porta=8787
+mouse_sensibilidade=3
+mic_ligado=true
+mic_dispositivo=-1
+mic_ganho=1.4
+x=40
+y=40
